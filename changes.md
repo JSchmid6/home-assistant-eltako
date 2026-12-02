@@ -1,5 +1,17 @@
 # Changes and Feature List
 
+## Version 2.2.4
+
+Fork release (JSchmid6/home-assistant-eltako, `v2.2.4-de`) based on upstream **v2.2.1**. It carries the fork patches of 2.2.1-de to 2.2.3-de over to the upstream release and adds the migration of device identifiers.
+
+* **Devices of bus addresses keep their registry entry.** Upstream 2.2.1 identifies the device of a local bus address by its external address (local address + base id, e.g. `FF-AB-43-01` instead of `00-00-00-01`). An existing device is now renamed to the new identifier instead of being replaced by a second one, so its device id, area, user defined name and the automations referencing it are kept. A device which already exists under the new identifier is not overwritten (a warning is logged).
+* **The configured area reaches the device of a bus address again.** The area assignment looked the device up by its local address, which is not registered anymore since upstream 2.2.1.
+* **Covers with "Wendeautomatik" stay closed.** The short upward run with which FSB14 actuators relieve the curtain after reaching the lower end position is no longer counted as an intermediate position (github issue #221). Every command from Home Assistant drops the reverse pulse window, so short opening steps right after closing are not swallowed.
+* **Covers without a configured tilt time no longer report a tilt position.** A shutter without `time_tilts` has no slats, so the end position telegrams and the restored state no longer create a tilt position of 0 % or 100 % for it.
+* **Full-runtime telegrams carry an integer drive time.** Times in the configuration may be floats (`10.0`); `eltakobus` rejects float times in seconds, so opening/closing and the 0 %/100 % targets send the runtime as an `int`.
+* **Gateways without a configured `message_delay` keep the interface default.** `None` was passed to the ESP2 serial interface, which crashed its reader thread on the first outgoing telegram (`time.sleep(None)`). The default (0.01 s) is used now.
+* **Tests:** regression tests for the position restore of partly open covers (#212) and the serial message delay; the test double of Home Assistant provides a device registry, which `device_info` requires since 2.2.1.
+
 ## Version 2.2.1
 
 Stable release of the 2.2.1 patch version. It includes the complete 2.2.x
