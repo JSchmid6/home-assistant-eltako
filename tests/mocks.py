@@ -5,6 +5,48 @@ from typing import Any
 from custom_components.eltako.config.config_helpers import AddressExpression, DEFAULT_GENERAL_SETTINGS
 from custom_components.eltako.core.gateway import EnOceanGateway
 from custom_components.eltako.const import GatewayDeviceType
+from homeassistant.helpers.device_registry import DATA_REGISTRY as DEVICE_REGISTRY
+
+
+class DeviceEntryMock(SimpleNamespace):
+    """The fields of a registry device the integration uses."""
+
+
+class DeviceRegistryMock():
+    """Config-entry scoped device registry like the one of Home Assistant 2026.
+
+    EltakoEntity.device_info looks up the gateway device and migrates device identifiers, so
+    every HassMock needs a device registry - without one dr.async_get() raises
+    'Device registry not set up'.
+    """
+
+    def __init__(self):
+        self.devices = {}
+        self.updates = []
+
+    def add_device(self, config_entry_id: str, identifiers: set, **kwargs) -> DeviceEntryMock:
+        device = DeviceEntryMock(id=f"device_{len(self.devices) + 1}", config_entry_id=config_entry_id,
+                                 identifiers=set(identifiers), area_id=kwargs.pop('area_id', None),
+                                 name_by_user=kwargs.pop('name_by_user', None), **kwargs)
+        self.devices[device.id] = device
+        return device
+
+    def async_get_device_by_identifier(self, identifier, config_entry_id):
+        for device in self.devices.values():
+            if device.config_entry_id == config_entry_id and identifier in device.identifiers:
+                return device
+        return None
+
+    def async_update_device(self, device_id, **changes):
+        self.updates.append((device_id, changes))
+        device = self.devices[device_id]
+        if 'new_identifiers' in changes:
+            device.identifiers = set(changes.pop('new_identifiers'))
+        for key, value in changes.items():
+            setattr(device, key, value)
+        return device
+
+
 class BusMock():
 
     def __init__(self):
@@ -39,7 +81,7 @@ class BusMock():
 class HassMock():
 
     def __init__(self) -> None:
-        self.data = {}
+        self.data = {DEVICE_REGISTRY: DeviceRegistryMock()}
         self.config = SimpleNamespace(config_dir='/tmp')
         self.bus = BusMock()
         try:
