@@ -157,3 +157,21 @@ class TestDeviceIdentifierMigration(unittest.TestCase):
         self.assertEqual(info["identifiers"], {EXTERNAL})
         self.assertEqual(old.identifiers, {LOCAL})
         self.assertIn("Cannot migrate device identifier", "\n".join(logs.output))
+
+
+class TestConfiguredAreaOfABusDevice(unittest.TestCase):
+    """The configured area is assigned to the device registered under the external address."""
+
+    def test_the_configured_area_reaches_the_device_of_a_local_address(self):
+        gateway = GatewayMock(dev_id=1, base_id=BASE_ID)
+        registry = dr.async_get(gateway.hass)
+        device = registry.add_device(gateway.config_entry_id, {EXTERNAL})
+        entity = EltakoEntity(Platform.LIGHT, gateway, AddressExpression.parse('00-00-00-01'),
+                              "Device", F6_02_01, dev_area="Kitchen")
+        area_registry = mock.Mock()
+        area_registry.async_get_area_by_name.return_value = mock.Mock(id="kitchen")
+
+        with mock.patch("custom_components.eltako.core.entity.ar.async_get", return_value=area_registry):
+            entity._assign_device_to_area("Kitchen")
+
+        self.assertEqual(device.area_id, "kitchen")
