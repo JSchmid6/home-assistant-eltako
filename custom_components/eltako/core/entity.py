@@ -113,6 +113,7 @@ class EltakoEntity(Entity):
         }
         gateway_identifier = (DOMAIN, self.gateway.serial_path)
         device_registry = dr.async_get(self.hass)
+        self._migrate_local_device_identifier(device_registry)
         gateway_device = get_device_by_identifier(
             device_registry, gateway_identifier, getattr(self.gateway, "config_entry_id", None)
         )
@@ -123,6 +124,55 @@ class EltakoEntity(Entity):
             # DeviceInfo field. Keep it as a compatibility fallback there.
             device_info["via_device"] = gateway_identifier
         return DeviceInfo(**device_info)
+
+    def _migrate_local_device_identifier(self, device_registry) -> None:
+        """Move the registry device of a local bus address to its external identifier.
+
+        Fork patch: up to 2.2.3-de the device of a bus address was registered as
+        (eltako, <local address>), e.g. 00-00-00-01. Since upstream 2.2.1 it is identified by
+        the external address (local address + base id, e.g. FF-AB-43-01). Without this step
+        Home Assistant creates a second device and orphans the old one - together with its
+        area, its user defined name and every automation which references its device id.
+        Renaming the identifier keeps the device itself (id, area, name_by_user).
+
+        It runs here, i.e. right before Home Assistant creates or looks up the device of the
+        entity, and uses exactly the identifier the entity reports. The base id is only final
+        when the entity is created (configured, inherited from the bus gateway or reported by
+        the gateway), so any earlier, separate calculation could differ from it.
+        Once per entity. Idempotent: a renamed device is not found under its local identifier
+        anymore, and an entity whose identifier does not change has nothing to migrate.
+        """
+        if getattr(self, '_device_identifier_migration_done', False):
+            return
+        self._device_identifier_migration_done = True
+
+        old_identifier = (DOMAIN, b2s(self.dev_id))
+        new_identifier = (DOMAIN, b2s(self._external_dev_id))
+        config_entry_id = getattr(self.gateway, "config_entry_id", None)
+        # external addresses and gateways without base id keep their identifier
+        if old_identifier == new_identifier or config_entry_id is None:
+            return
+
+        old_device = get_device_by_identifier(device_registry, old_identifier, config_entry_id)
+        if old_device is None:
+            return
+
+        if get_device_by_identifier(device_registry, new_identifier, config_entry_id) is not None:
+            LOGGER.warning(f"[{self._attr_ha_platform} {self.dev_id}] Device {old_identifier[1]} is not "
+                           f"migrated to {new_identifier[1]}: a device with that identifier exists already. "
+                           f"Entities use the existing device, the old one stays as it is (area, name, "
+                           f"automations referencing it) - merge them manually if needed.")
+            return
+
+        try:
+            device_registry.async_update_device(
+                old_device.id, new_identifiers=(set(old_device.identifiers) - {old_identifier}) | {new_identifier})
+        except Exception as e:  # noqa: BLE001 - a failed migration must not prevent the entity from loading
+            LOGGER.warning(f"[{self._attr_ha_platform} {self.dev_id}] Cannot migrate device identifier "
+                           f"{old_identifier[1]} to {new_identifier[1]}: {e}")
+            return
+        LOGGER.info(f"[{self._attr_ha_platform} {self.dev_id}] Migrated device identifier "
+                    f"{old_identifier[1]} to {new_identifier[1]} (device id {old_device.id} kept).")
 
 
     async def async_added_to_hass(self) -> None:
